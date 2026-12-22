@@ -1,8 +1,10 @@
-# CloudArchive 使用指南
+# CloudArchive 原离线使用指南
 
 [README](../README.md) · [开发者文档](developer-guide.md) · [归档格式](archive-format.md) · [基准记录](benchmarks.md)
 
-当前功能是离线文件编解码器，运行命令无需启动 Minecraft，也不需要服务器或 PCA。Fabric 客户端入口目前只初始化模组，尚无游戏内菜单、命令或容器同步功能。
+> 历史离线使用说明。相关命令已从 Gradle 产品任务移除，本文示例不适用于当前存储格式。在线核心服务仍需连接真实 Minecraft 客户端容器适配器，状态见[项目设计](design.md)。
+
+原离线文件编解码器运行命令无需启动 Minecraft，也不需要服务器或 PCA。工作区已有菜单、快捷键和配置框架，尚无在线文件操作或容器同步功能。
 
 ## 1. 环境与命令写法
 

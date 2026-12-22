@@ -11,6 +11,7 @@ base {
 
 repositories {
     mavenCentral()
+    maven { url 'https://masa.dy.fi/maven' }
 }
 
 dependencies {
@@ -18,6 +19,7 @@ dependencies {
     mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    modImplementation "fi.dy.masa.malilib:malilib-fabric-1.20.1:0.16.0"
     implementation "com.github.luben:zstd-jni:1.5.2-5"
     include "com.github.luben:zstd-jni:1.5.2-5"
 }
@@ -70,77 +72,14 @@ tasks.withType(Jar).configureEach {
     }
 }
 
-tasks.register('runFileCodec', JavaExec) {
-    group = 'application'
-    description = 'Packs, lists or restores files and trees in a Litematica schematic.'
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'awszqsedxzaw.cloudarchive.codec.FileCodecCli'
-}
-
-tasks.register('verifyFileCodec', JavaExec) {
+tasks.register('verifyStorageCore', JavaExec) {
     group = 'verification'
-    description = 'Runs file codec round-trip and format checks.'
+    description = 'Runs archive addressing, directory operation, commit and transfer journal checks.'
     dependsOn tasks.named('testClasses')
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'awszqsedxzaw.cloudarchive.codec.FileCodecSelfTest'
-    maxHeapSize = '128m'
-}
-
-tasks.register('benchmarkFileCodec', JavaExec) {
-    group = 'verification'
-    description = 'Measures pack/restore and verifies an external file or directory.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'awszqsedxzaw.cloudarchive.codec.CodecBenchmark'
-    maxHeapSize = '128m'
-}
-
-tasks.register('verifyLargeFileCodec', JavaExec) {
-    group = 'verification'
-    description = 'Verifies 512 MiB incompressible and over-2-GiB inputs with a 64 MiB heap.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'awszqsedxzaw.cloudarchive.codec.LargeFileCodecSelfTest'
-    maxHeapSize = '64m'
-}
-
-tasks.register('benchmarkCodecComparison', JavaExec) {
-    group = 'verification'
-    description = 'Alternates baseline/current codec JVMs with identical inputs and a 128 MiB heap.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'awszqsedxzaw.cloudarchive.codec.CodecComparisonBenchmark'
-    maxHeapSize = '128m'
-}
-
-tasks.register('benchmarkPageEncoding', JavaExec) {
-    group = 'verification'
-    description = 'Compares native NBT string encodings and gzip levels.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'awszqsedxzaw.cloudarchive.codec.PageEncodingBenchmark'
-    maxHeapSize = '128m'
-}
-
-tasks.register('benchmarkBase85', JavaExec) {
-    group = 'verification'
-    description = 'Compares Base64 with an isolated Base85 codec using complete pack/restore calls.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'awszqsedxzaw.cloudarchive.codec.Base85CodecBenchmark'
-    maxHeapSize = '128m'
-    workingDir = projectDir
-}
-
-tasks.register('benchmarkCompressionTuning', JavaExec) {
-    group = 'verification'
-    description = 'Measures Zstandard context reuse, workers, levels and outer gzip levels.'
-    dependsOn tasks.named('testClasses')
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'awszqsedxzaw.cloudarchive.codec.CompressionTuningBenchmark'
-    maxHeapSize = '128m'
+    mainClass = 'awszqsedxzaw.cloudarchive.storage.StorageSelfTest'
 }
 
 tasks.named('check') {
-    dependsOn tasks.named('verifyFileCodec')
+    dependsOn tasks.named('verifyStorageCore')
 }

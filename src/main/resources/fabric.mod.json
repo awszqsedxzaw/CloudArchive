@@ -3,7 +3,7 @@
   "id": "${mod_id}",
   "version": "${version}",
   "name": "${mod_name}",
-  "description": "File archives stored in Minecraft books and Litematica schematics.",
+  "description": "Client-side file archives stored in Minecraft barrels and writable books.",
   "authors": [
     "awszqsedxzaw"
   ],
@@ -13,8 +13,11 @@
   },
   "license": "MIT",
   "environment": "client",
+  "mixins": [
+    "cloudarchive.mixins.json"
+  ],
   "entrypoints": {
-    "client": [
+    "main": [
       "awszqsedxzaw.cloudarchive.CloudArchiveMod"
     ]
   },
@@ -22,6 +25,7 @@
     "fabricloader": ">=${loader_version}",
     "minecraft": "${minecraft_version}",
     "java": ">=17",
-    "fabric-api": ">=${fabric_api_version}"
+    "fabric-api": ">=${fabric_api_version}",
+    "malilib": ">=0.16.0"
   }
 }
