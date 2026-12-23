@@ -1,71 +1,267 @@
-# Usage
+# 用户指南
 
-## Requirements
+本文描述当前代码实际暴露的操作入口。建议先阅读准备条件，完成测试世界中的最小流程，再使用目录上传、镜像和恢复。所有已知显式报错可在[错误对照](errors.md)按英文原文查找，底层格式损坏和开发 API 错误也收录在该文档。
 
-- Minecraft 1.20.1 with Fabric
-- Windows x86_64 for the current distributable, which embeds the matching Zstandard native library
-- Creative mode and operator permissions
-- A server configured with Carpet Igny Addition and `disableChunkBan`
-- Manually placed barrels laid out from a chosen origin
+## 1. 当前能做什么
 
-The UI is not implemented. Commands below run in the Minecraft client. The first bind and initialization should be performed while the player can access the origin barrel.
+文件和目录保存在服务器木桶中的书与笔里。客户端负责编码、压缩、去重、校验、上传、下载和目录操作。离开游戏后，已提交文件仍依赖服务器保存世界数据。
 
-## Bind and Initialize
+目前没有文件管理界面。按默认快捷键 `N` 只会打开占位主菜单。实际操作通过聊天栏里的 `/cloudarchive` 客户端命令完成。已有快捷键配置会覆盖新的默认值，配置位于游戏目录 `config/cloudarchive.json`。
 
-Bind the barrel at the given world coordinates as the archive origin:
+支持普通文件和目录。上传目录时，目录中的内容合并进目标目录，不额外创建一层源目录名。上传单个文件时保留该文件的本地文件名，目标参数必须是已存在的云端目录。下载既支持文件，也支持整个目录。`verify` 对目录递归校验。
 
-```text
-/cloudarchive bind <x> <y> <z>
-```
+## 2. 安装和运行条件
 
-Initialize the archive with the number of barrels available from the origin, including the origin itself:
-
-```text
-/cloudarchive init <barrel-count>
-```
-
-The origin is ID zero. The client only uses explicitly included barrels and does not discover or modify nearby barrels automatically. Add manually placed empty capacity later with:
-
-```text
-/cloudarchive include <barrel-count>
-```
-
-The value is the total included barrel count, not an increment. Barrel roles are assigned by the archive.
-
-## Commands
-
-Remote paths are archive-relative. Quote arguments containing spaces. Local paths should use forward slashes in command arguments.
-
-| Command | Purpose |
+| 项目 | 当前要求 |
 | --- | --- |
-| `/cloudarchive ls [remote-path]` | List a directory |
-| `/cloudarchive mkdir <remote-path>` | Create a directory |
-| `/cloudarchive rename <remote-path> <new-name>` | Rename a file or directory |
-| `/cloudarchive move <remote-path> <destination-directory>` | Move a file or directory |
-| `/cloudarchive delete <remote-path>` | Delete a file or directory |
-| `/cloudarchive upload <local-path> <remote-path>` | Upload a file or merge-upload a directory |
-| `/cloudarchive download <remote-path> <local-path>` | Download a file |
-| `/cloudarchive verify <remote-path>` | Verify a file's contents |
-| `/cloudarchive plan <local-directory> <remote-directory>` | Preview mirror changes and print a confirmation token |
-| `/cloudarchive mirror <local-directory> <remote-directory> <token>` | Perform the confirmed mirror operation |
-| `/cloudarchive tasks` | List pending transfer task IDs |
-| `/cloudarchive resume <task-id>` | Resume a pending task |
-| `/cloudarchive cancel <task-id>` | Cancel a task when remote state can be safely established |
-| `/cloudarchive reclaim` | Reclaim books proven to be unreferenced |
+| Minecraft | 1.20.1 |
+| 模组加载器 | Fabric Loader 0.14.21 或以上，其他版本仍需自行验证 |
+| Fabric API | 0.83.0+1.20.1 或以上的兼容版本 |
+| MaLiLib | 适用于 1.20.1 的 0.16.0 或以上兼容版本 |
+| Java | Java 17 或以上，项目构建使用指定 JDK 21 |
+| 成品原生平台 | Windows x86_64，包括使用 x64 JVM 的对应环境 |
+| 玩家状态 | 创造模式，客户端判断拥有至少 OP 2 级 |
+| 服务器 | 目标环境为 Carpet Igny Addition，启用 `disableChunkBan` |
+| 世界 | 可以打开木桶、执行需要的 OP 传送命令、加载目标区块 |
+| 访问方式 | 同一存储区单人使用，禁止同时运行其他写入者 |
 
-Mirror sync deletes remote-only entries inside the selected remote directory after staging succeeds. Review the plan and use its exact token. Normal directory upload preserves remote-only entries.
+将成品 JAR、Fabric API 和 MaLiLib 放入客户端游戏目录的 `mods`。CloudArchive 本身只在客户端加载，不安装到专用服务器。Zstandard 原生依赖已打进成品，无需另行安装。
 
-## Recovery
+最低版本声明不意味着已经验证所有较新版本组合。当前没有实服测试结果，也没有代码自动确认服务器规则已启用。服务器规则不能替代客户端和代理兼容性验证。原生库加载失败时可能出现 `UnsatisfiedLinkError` 等 JVM 错误，不能靠修改书容量解决。
 
-Transfers run as a single background task. A disconnect or uncertain server response can leave a pending task. Reconnect to the same server and dimension, keep the archive binding unchanged, and run `tasks` followed by `resume <task-id>`. The client checks server-observed state before continuing. Do not manually alter staged slots while recovery is pending.
+单人世界可形成 `local/存档绝对路径` 绑定，但集成服务器的权限判断、传送和库存同步同样需要测试，不保证它与目标专用服务器表现相同。
 
-The client also preserves player staging-slot state if an operation stops unexpectedly. Restore or resolve this state before rebinding to another origin.
+## 3. 使用前的安全准备
 
-## Build and Tests
+1. 在测试世界备份后操作，先准备几个小文件作为输入。
+2. 确认鼠标未拿着库存物品，退出潜行。
+3. 快捷栏第九格推荐留空。代码会备份并尝试恢复其中原物品，仍应避免把重要物品用于首次集成测试。
+4. 任务期间不要切换快捷栏、移动第九格物品、点击或关闭容器，也不要切换服务器和角色。
+5. 不要编辑存储书页、签名、重命名书或附加任何物品 NBT。读取时物品标签只能含 `pages`。
+6. 移除会改动存储桶的漏斗或其他自动化，确保没有其他玩家、插件或命令修改桶内容。
+7. 保留足够本地磁盘空间和云端空桶。覆盖也需要新数据和写时复制元数据的临时空位。
+
+即使 `ls`、`tasks`、`plan` 等看似只读的命令，也通常会先挂载存储区，从而打开桶、占用第九格，并可能传送玩家。只有 `bind` 不通过 `MinecraftBookStore` 读桶。任务结束会尝试恢复原物品、位置、朝向、选中格和飞行状态，断线或恢复失败时不能保证全部还原。
+
+自动传送使用 `execute in <维度> run tp @s ...`，可能出现在服务器命令日志中。它不会自动申请区块强加载或修复被保护的容器。
+
+## 4. 木桶怎么摆
+
+绑定坐标就是编号 0 的入口桶。编号从 0 连续计算，采用每组 `8×8×8`、X 最快变化、Z 次之、Y 最后变化的布局。各组沿世界正 X 延伸，与木桶朝向、玩家朝向无关。
+
+| 桶编号 | 相对绑定原点的 `(X,Y,Z)` |
+| --- | --- |
+| 0 | `(0,0,0)` |
+| 1 | `(1,0,0)` |
+| 2 | `(2,0,0)` |
+| 7 | `(7,0,0)` |
+| 8 | `(0,0,1)` |
+| 63 | `(7,0,7)` |
+| 64 | `(0,1,0)` |
+| 511 | `(7,7,7)` |
+| 512 | `(8,0,0)` |
+
+不要求一次摆满整组。初始化数量为 `n` 时必须手动摆好 ID `0` 至 `n-1` 的全部桶，每个桶 27 格完全为空。最少 3 桶，代码上限 100,000 桶。3 桶只是参数最低值，实际任务仍可能因元数据或数据空间不足失败。
+
+模组不会放桶、替换方块或扫描周边任意桶。没有纳入编号范围的桶不会成为可用容量。入口桶管理格式与提交，其余桶具有显式元数据、数据或空闲角色。增加元数据容量不会移动已保存数据。满桶、角色不匹配和写时复制均会使表面剩余空间与实际可用空间不同。
+
+请为玩家移动和传送留下安全位置。密堆内部桶能否通过当前交互路径打开尚未验证，摆放合法不代表当前适配器必然访问成功。桶或区块不可达时可能直接报错，也可能等待同步超时。
+
+## 5. 第一次上传和下载
+
+以下例子假设原点为世界坐标 `(100,64,100)`，已按编号摆好 16 个空桶，本地已有 `C:/CloudArchiveDemo/hello.txt`。
+
+```text
+/cloudarchive bind 100 64 100
+/cloudarchive init 16
+/cloudarchive ls
+/cloudarchive mkdir docs
+/cloudarchive upload "C:/CloudArchiveDemo/hello.txt" docs
+/cloudarchive ls docs
+/cloudarchive verify "docs/hello.txt"
+/cloudarchive download "docs/hello.txt" "C:/CloudArchiveDemo/restored.txt"
+```
+
+每条命令等待其后台操作结束后再执行下一条。当前聊天提示不完善，`Archive task started` 仅表示已排入执行，普通成功命令可能没有完成提示。列表命令输出条目，上传完成发布会输出 `Published task <UUID>`，回收输出数量。上传输出后仍有玩家状态清理，清理也可能失败。`An archive task is already running` 表示上次命令尚未退出。
+
+下载目标 `restored.txt` 必须不存在。可在系统文件工具中比较源文件和下载文件，或者执行以下 PowerShell 验证。
 
 ```powershell
-$env:JAVA_HOME = 'C:\applications\Java\jdk-21'
-.\gradlew.bat check build
+Get-FileHash -LiteralPath 'C:\CloudArchiveDemo\hello.txt'
+Get-FileHash -LiteralPath 'C:\CloudArchiveDemo\restored.txt'
 ```
 
-This builds Java 17 bytecode and runs storage-core self-tests. It does not replace live testing against the exact server and Carpet Igny Addition build. In particular, the actual book size limit, proxy limits, barrel access, and persistence behavior remain unverified.
+两者 SHA-256 应相同。此检查验证该次文件结果，不证明服务器已持久化或所有容量配置均安全。
+
+`bind` 只保存绑定，不验证目标实际为桶、库存为空或存储区可挂载。`init` 创建新存储区，不能用于修复已有存储区，不能对已有数据反复执行。
+
+## 6. 参数和名称规则
+
+### 6.1 命令参数
+
+命令及子命令区分大小写，使用文档中的小写形式。不支持额外参数或选项。尖括号只是占位符，不要输入尖括号。`UUID` 和镜像令牌都要使用实际输出值。
+
+参数使用 Brigadier 字符串解析。包含空格、盘符冒号或其他不属于无引号字符范围的内容必须用双引号，包括中文。建议本地路径始终用双引号并用 `/`。子目录形式的远程路径也建议加双引号。
+
+```text
+/cloudarchive mkdir "资料"
+/cloudarchive upload "D:/Local Files/report.bin" "资料"
+/cloudarchive ls "资料"
+/cloudarchive ls ""
+```
+
+最后一条的 `""` 表示归档根目录。不能省略的根目录参数也使用 `""`。无引号字符串只接受字母、数字、`_`、`-`、`.`、`+` 等 Brigadier 支持的字符，不能把 shell 的引号规则直接套用进游戏聊天。双引号内若使用反斜杠，还会涉及转义，因此推荐正斜杠。
+
+本地相对路径根据运行中的游戏进程工作目录解析，不自动相对云端目录。建议使用绝对路径。
+
+### 6.2 云端路径
+
+- 始终相对归档根，无当前目录状态。根为 `""`，`/` 不是有效根路径。
+- 禁止以 `/` 或 `\` 开头，禁止包含 `:`。
+- `/` 分隔层级，后端会将 `\` 转成 `/`，命令层仍需正确引用。
+- 禁止空组件，包括 `a//b`、`a/`，也禁止 `.`、`..` 组件。
+- 名称禁止控制字符 U+0000 至 U+001F，以及 `< > : " / \ | ? *`。
+- 名称不能以点或空格结尾，不能空字符串，UTF-8 字节数最多 1,024。
+- 同一目录按 `Locale.ROOT` 小写形式查找和去重，`A.txt` 与 `a.txt` 视为同名。不执行 Unicode 规范化。
+- 单个路径最多 128 组件。不同递归操作另有深度检查，达到边界的树可能可定位但不能完整遍历。
+
+中文按 UTF-8 字节计数。元数据内联值另有 1,200 字节限制，当前最长合法文件节点记录为 1,177 字节，可容纳上述名称上限。代码没有排除 Windows 的全部设备保留名等限制，例如 `CON`，因此云端接受的名称仍可能无法下载到目标文件系统。
+
+`mkdir` 不自动创建缺失父目录。上传的目标目录也必须先存在。文件不能作为路径的中间组件。同名文件和目录类型冲突不会被自动递归替换。
+
+## 7. 全部命令
+
+以下每一行都在游戏聊天中执行。表内引号也适用于没有空格的示例，以减少解析差异。
+
+| 完整用法 | 行为与前置条件 |
+| --- | --- |
+| `/cloudarchive` | 仅显示子命令名，不列出完整帮助 |
+| `/cloudarchive bind <x> <y> <z>` | 保存当前服务器、玩家 UUID、维度及整数原点，覆盖上一个绑定 |
+| `/cloudarchive init <总桶数>` | 在至少 3 个完全空的既有桶上初始化，只用于新存储区 |
+| `/cloudarchive include <新总桶数>` | 将连续编号范围扩大到新总数，必须比旧值大且不超过 100,000，新增桶完全为空 |
+| `/cloudarchive ls ["路径"]` | 省略路径列根目录，目录只列直接子项，文件路径则列该文件本身 |
+| `/cloudarchive mkdir "路径"` | 新建一层目录，父目录必须存在，目标不存在 |
+| `/cloudarchive rename "原路径" "新名称"` | 只改名称，新名称不能包含路径分隔符，不能改根目录 |
+| `/cloudarchive move "原路径" "完整新路径"` | 第二参数包含新名称，父目录必须存在，目标不得被另一个节点占用 |
+| `/cloudarchive delete "路径"` | 递归删除目录或删除文件，无另一步确认，不能删除根 |
+| `/cloudarchive upload "本地源" "云端目录"` | 文件按本地文件名上传，目录上传其内容，默认合并 |
+| `/cloudarchive plan "本地目录" "云端目录"` | 输出镜像新增、替换、删除计数及确认令牌，单个文件不可用于镜像 |
+| `/cloudarchive mirror "本地目录" "云端目录" <令牌>` | 重新生成计划并核对令牌后镜像，同步范围仅为目标目录内部 |
+| `/cloudarchive download "云端路径" "完整本地目标"` | 下载文件或目录，最终目标必须不存在，不会自动把文件名追加到已存在目录 |
+| `/cloudarchive verify "云端路径"` | 校验文件或递归校验目录，读取实际内容，不写本地目标 |
+| `/cloudarchive tasks` | 列出当前绑定下带发布记录的任务 ID，空列表没有专门提示 |
+| `/cloudarchive resume <UUID>` | 恢复已有发布记录的事务，需要可挂载的存储区和可判定的提交状态 |
+| `/cloudarchive cancel <UUID>` | 清理未提交事务，若其实已提交则只结束恢复记录，不撤销文件操作 |
+| `/cloudarchive reclaim` | 依据本机所有权记录回收当前未引用的整本书，有未决任务时拒绝 |
+
+代码允许对同一节点改大小写，也可能为相同路径的移动或重命名产生新提交。不要依赖这些操作无副作用。
+
+移动文件的正确示例为完整目标路径。
+
+```text
+/cloudarchive mkdir "backup"
+/cloudarchive move "docs/hello.txt" "backup/hello.txt"
+/cloudarchive rename "backup/hello.txt" "greeting.txt"
+```
+
+`move "docs/hello.txt" "backup"` 会尝试将文件命名为根下的 `backup`，若该目录已存在则报目标冲突。目录不能移动进自身或其子树。删除、覆盖和移动不提供用户可浏览的历史版本。
+
+## 8. 上传、覆盖与镜像
+
+### 8.1 上传边界
+
+源必须是可读取的普通文件或目录。符号链接、链接祖先、特殊文件不受支持，缺失文件、权限错误、I/O 错误均中止。对 Windows 重解析点的全部类型没有独立验证承诺。
+
+单次目录枚举最多 100,000 条后代记录，目录记录也计数，源根不计数，相对深度最多 128。源中大小写冲突路径被拒绝。传输时会多次枚举并核对源属性，不能一边修改、删除、重命名源一边上传。
+
+代码核对大小、修改时间、文件身份和清单指纹，文件内容也在实际读入时计算哈希，但这不构成操作系统原子快照。保持相同属性的外部修改未必会被识别。
+
+上传会先在本机准备压缩数据和元数据，再进入服务器发布。单个事务默认暂存计账预算为 4 GiB，超过会报 `Transfer staging disk budget exceeded`。它不是支持的最大原文件大小，也不是本地实际总磁盘占用上限。可通过游戏 JVM 参数 `-Dcloudarchive.stagingBudgetBytes=<字节数>` 调整，增大前应评估磁盘和内存。
+
+### 8.2 合并和覆盖
+
+```text
+/cloudarchive mkdir "documents"
+/cloudarchive upload "D:/ArchiveInput" "documents"
+```
+
+若本地 `ArchiveInput` 包含 `a.txt` 和 `sub/b.txt`，云端新增或替换 `documents/a.txt` 与 `documents/sub/b.txt`。已有 `documents/remote-only.txt` 保留。本地目录名 `ArchiveInput` 不加入云端路径。
+
+替换同名文件无需额外确认。已存在文件可复用相同数据块，但本地文件仍需完整读取。更新不会原地改写已提交数据，需要空位存放新数据、元数据页和发布信息。删除旧文件不等于立即清出书槽，可能需要后续 `reclaim`。
+
+### 8.3 镜像
+
+```text
+/cloudarchive plan "D:/ArchiveInput" "documents"
+/cloudarchive mirror "D:/ArchiveInput" "documents" <上一步输出的令牌>
+```
+
+计划只有汇总数量，没有逐路径删除明细。替换计数含已存在的目录或同内容文件，不能当成实际上传数据量。必须自行确认源与目标正确。对真实空目录执行镜像会删除目标目录内所有条目。
+
+令牌与存储区 UUID、当前版本、目标节点、镜像模式和源清单指纹相关。计划后源属性或提交版本变化会使令牌失效，需重新计划。没有独立镜像计划文件。
+
+当前镜像保留判断使用精确相对路径字符串，而普通目录查找使用小写名称。源与云端路径只在大小写上不同时，存在替换和删除判断不一致的风险。**使用镜像前请使源与目标的名称大小写完全一致，未确认前不要在重要数据上执行。**
+
+## 9. 下载与断点
+
+文件下载先写目标旁的 `目标名.cloudarchive-文件UUID.part`，身份记录为其后追加 `.resume`。全部块和整文件大小、SHA-256 通过后才移动到最终目标，最后删除身份记录。
+
+中断后重跑完全相同的 `download` 命令会核对临时身份、重新读取并验证远端块，再比较已有本地字节。它不会盲信本地进度，也不保证节约远端下载字节。`resume <UUID>` 面向发布任务，不能用来恢复下载。
+
+目录下载先使用目标旁的 `目标名.cloudarchive-目录UUID` 临时目录，完成后整体移动。当前目录中断恢复有缺口，已完成的子文件重跑时会因存在而失败，不能保证一条命令继续整个目录。保留临时目录，可逐文件下载到新的目标路径；需要完整重试时选择全新的本地目标名。临时目录不是已完成的归档副本。
+
+若远端文件已替换导致内容标识变化、临时身份不匹配、已有字节被改动、最终路径已存在，下载会拒绝继续。最终文件已移动但 `.resume` 删除失败时也可能报错，应先检查最终文件并校验，避免误认为未下载。
+
+没有下载覆盖模式，没有目录合并下载，也不恢复源文件权限、时间戳、ACL、稀疏文件或链接。存储的是普通文件字节、名称和目录结构。
+
+## 10. 中断、取消和玩家状态恢复
+
+### 10.1 已挂载归档的发布任务
+
+```text
+/cloudarchive tasks
+/cloudarchive resume <任务UUID>
+```
+
+保持原服务器身份、玩家 UUID 和绑定坐标。源路径、清单和属性必须与准备时一致，且临时任务文件完整。恢复会读回目标槽位和提交状态，旧提交仍有效时才继续写入。如果新提交已经生效则完成本地清理，不重复创建用户版本。
+
+希望放弃时执行 `cancel <UUID>`。当前提交等于起始提交时，只清除可证明属于该任务且没有活动引用的暂存书。如果任务已提交，取消不撤销其结果。如果既非起始提交也非预期新提交，恢复和取消会拒绝猜测，应保留世界与本地记录供开发者分析。
+
+### 10.2 任务列表不覆盖所有失败
+
+`tasks` 只列含 `publication` 文件的目录。发布记录生成前的压缩、空间或索引失败会留下本地任务目录，它们不会出现于列表，也不能用 `resume` 继续准备阶段。此阶段在线主流程尚未写入该事务的书，但已发生读取和玩家状态变化。不要把失败提示中的“保留恢复数据”理解成每个失败都可自动恢复。
+
+**初始化中断还有额外限制。** 命令层除 `init` 外会先 `mount`。如果初始化未形成有效入口与提交，连 `tasks` 和 `resume` 都可能因挂载失败而无法使用。底层 API 有初始化续传自检，命令入口尚未覆盖该情况。不要反复 `init` 或手动清桶，先保留本地任务目录与世界备份，由开发者核对。
+
+### 10.3 玩家暂存状态
+
+任务会保存快捷栏第九格原物品与允许出现的中间物品哈希。下一次归档 I/O 初始化时，会尝试恢复遗留状态。如果出现未知物品、绑定不符、备份损坏，将保留现场并报错。不要通过删除 `staging-state` 绕过保护，也不要丢弃未知物品。
+
+存在暂存状态时禁止重新 `bind`。没有独立 `restore-player` 命令，常规情况下下一次能访问当前绑定的操作会触发恢复。如果挂载、库存同步或绑定损坏阻止访问，需开发者介入。断线后不会自动在后台继续传送和写入。
+
+正常退出时先恢复物品，再尝试返回保存位置和朝向，最后恢复快捷栏与飞行状态。物品恢复记录在返回前已删除，因此“返回传送失败”可能不会保留位置恢复所需的完整自动记录。应核对玩家实际状态。
+
+## 11. 扩容、回收和备份
+
+原纳入 16 桶，新增到 32 桶时，先按编号手动放好 ID 16 至 31，再运行以下命令。
+
+```text
+/cloudarchive include 32
+/cloudarchive reclaim
+```
+
+总数不能减小。`include` 也需要写新元数据，现有元数据容量完全耗尽时可能在纳入新桶前失败，因此应预留空间，不能保证满库后立即扩容成功。
+
+回收只处理本机 `owned-<归档UUID>` 中记录的书，且必须证明当前索引无引用、服务器字节哈希仍符合记录。部分仍被使用的书不能回收，书内空洞不会自动压缩整理。桶角色不会由回收自动转换为空闲角色。
+
+已提交内容的挂载和下载依靠云端格式，不依赖上传机缓存。本机所有权记录丢失后，正常读取可能仍可用，但无法再保证回收此前遗留的书。本地未完成任务不支持自动跨机器接管。
+
+备份应包含一致时间点的服务器世界和游戏目录 `config/cloudarchive`。快捷键设置另在 `config/cloudarchive.json`。只备份源文件、客户端配置或一个入口桶都不能代替整个归档备份。删除没有安全擦除保证，服务器备份和尚未回收的书仍可能含旧内容。
+
+## 12. 出错时如何判断
+
+聊天中的 `Archive command failed.` 多发生在绑定或入队之前，`Archive task stopped.` 发生在工作线程中，后面会带原始原因。完整堆栈可在游戏目录 `logs/latest.log` 中查找 `Archive operation paused or failed`。
+
+先停止修改源文件和存储物品，保存报错原文、日志、任务目录和世界备份。对照[错误与限制](errors.md)判断是参数、权限、环境、校验失败还是不确定提交。不要以重绑、清空桶、删除任务文件或重复初始化作为通用修复方式。
+
+目前未承诺真实服务器容量、吞吐、持久化原子性，也未承诺所有报错都有自动恢复路径。标准文件系统、网络、JVM 与其他模组产生的异常可能没有项目自己的固定英文消息，错误对照中单独列出了这些类别。

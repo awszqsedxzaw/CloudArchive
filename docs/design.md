@@ -1,36 +1,103 @@
-# Project Design
+# 设计约束与实现边界
 
-## Scope
+本文集中记录产品约束、物理布局和当前已知缺口。操作步骤见[用户指南](usage.md)，实现细节见[开发指南](developer-guide.md)，字节布局见[格式规范](online-format.md)。
 
-CloudArchive targets Minecraft 1.20.1 with Fabric and Yarn mappings. It loads on the client and stores files in writable books in server-side barrels. The intended environment is single-user creative mode with operator permissions and Carpet Igny Addition's `disableChunkBan` rule enabled. File management, encoding, integrity checks, and transfers are client-side.
+## 1. 产品约束
 
-The project supports the current archive format only. Writable books use native `pages` NBT and no custom item tags. Uploads submit NBT-bearing items through the creative inventory path, then move them to barrels with server-observed confirmation. Barrel placement and expansion are manual. The mod does not place or replace blocks.
+| 方面 | 已确认约束 |
+| --- | --- |
+| 平台 | Minecraft 1.20.1、Fabric、Yarn，模组仅客户端加载 |
+| 构建 | 指定 JDK 21 开发，输出 Java 17 字节码，保持满足需求的低版本依赖 |
+| 业务 | 文件管理、编码、校验和传输由客户端处理 |
+| 服务器 | 创造模式、OP 权限，Carpet Igny Addition 的 `disableChunkBan` 已启用 |
+| 世界操作 | 用户手动摆放木桶，不自动放置、替换或扩建方块 |
+| 物品 | 书与笔，只用原生 NBT 字段，不添加自定义标签 |
+| 上传路径 | 创造库存提交物品，再以容器操作转移并观察服务端确认 |
+| 访问 | 单用户写入，仍需检测手动、漏斗或命令等外部变化 |
+| 更新场景 | 通用文件，优先完整文件替换，不假定局部编辑负载 |
+| 目录上传 | 默认合并，同名文件覆盖，远端独有条目保留 |
+| 镜像 | 独立显式操作，暂存后发布替换与删除，要求确认 |
+| 历史数据 | 无回收站、无用户可见历史，未决事务仅保留恢复状态 |
+| 兼容性 | 仅支持当前归档格式，没有旧格式迁移读取器 |
+| 界面 | 文件管理 UI 尚未实现，保留 `N` 默认快捷键和占位屏幕 |
 
-The origin barrel at local `(0,0,0)` stores the format entry point and commit records. Metadata may use dedicated metadata barrels. Data barrels store file data. Barrel IDs use dense `8x8x8` groups, with X changing fastest, then Z, then Y. Groups extend in positive world X. Explicitly adding metadata capacity does not shift existing data IDs.
+不对文件内容加密，不保存文件系统权限和其他扩展属性，不提供多人并发协议、自动布局调整、在线内容差分或自动数据碎片整理。
 
-## Supported Operations
+## 2. 三层寻址
 
-The backend provides directory creation and listing, upload and download, overwrite, rename, move, delete, integrity verification, resumable transfers, and reclamation of unreferenced books. Directory uploads merge by default, replacing same-name files and preserving remote-only entries. Mirror sync is separate, stages changes first, and requires explicit confirmation before removing remote-only entries inside its destination.
+```text
+文件 UUID
+    -> 按逻辑偏移排序的块键
+    -> 编码方式、原始长度、原始及压缩哈希、物理范围
+    -> 桶编号、槽位、书内偏移、长度
+    -> 原生 pages 中的 Base64
+```
 
-There is no recycle bin or user-visible version history. Commit recovery state protects interrupted operations and is removed after resolution. Access assumes one writer. Other world changes are detected where possible and can pause an operation.
+重命名、移动和建目录只改变元数据。覆盖使用新数据和新元数据，提交前保留旧引用。小文件独立压缩，同一事务的压缩负载可共享一本数据书。独立块可跨多本书。空文件只有节点和空字节序列 SHA-256。
 
-## Implementation
+元数据入口大小有界，索引页位于显式元数据桶中。扩展元数据不会平移数据地址。内容书保存纯数据，不带二进制元数据记录头。
 
-- `BarrelAddressing` maps stable IDs to the dense physical layout.
-- `BarrelAllocation` records explicit origin, metadata, data, and free roles.
-- `WritableBookCodec` encodes bounded binary records in Base64 book pages.
-- `ContentBlockCodec` stores independent 1 MiB blocks as Zstandard level 3 or RAW and verifies SHA-256 hashes.
-- `PagedIndex` stores copy-on-write metadata in bounded B+ tree pages.
-- `OnlineArchive` implements archive initialization, file operations, uploads, downloads, task recovery, and reclamation.
-- `MinecraftBookStore` connects the storage engine to observed client inventory and container state.
-- `/cloudarchive` exposes backend operations while the file manager UI remains unfinished.
+## 3. 密堆编号
 
-The configured default key for the unfinished main menu is `N`.
+每组边长为 8，共 512 桶。组内 X 最快、Z 次之、Y 最后变化。设桶编号 `b >= 0`。
 
-## Verification and Open Risks
+```text
+g = floor(b / 512)
+r = b mod 512
+localX = g * 8 + r mod 8
+localY = floor(r / 64)
+localZ = floor(r / 8) mod 8
+world = boundOrigin + local
+```
 
-`gradlew check build` compiles the client adapter and runs storage-core checks for addressing, compression, index persistence, file operations, recovery, and reclamation. The self-tests use a simulated book store and do not establish live server behavior.
+逆映射要求 `x >= 0`、`0 <= y,z < 8`。
 
-The exact target server build has not been exercised. Effective writable-book NBT capacity, network and proxy limits, container synchronization, access to dense barrel layouts, and persistence ordering across chunks remain open integration checks. Client read-back does not prove that server data has reached durable storage. Multi-chunk publication is not a disk-level atomic transaction.
+```text
+g = floor(x / 8)
+b = g * 512 + y * 64 + z * 8 + x mod 8
+```
 
-The shipped native compression dependency currently targets Windows x86_64. A separate build is needed for another operating system or architecture.
+桶 0 固定为入口。在线格式槽 0 为头，槽 1 和 2 为根描述，槽 3 为提交记录，其他入口槽位不参与普通分配。其余桶从 `FREE` 分配到 `METADATA` 或 `DATA`。数据与元数据不混桶。当前在线分配器不把已分配角色自动改回 `FREE`，回收只清槽。
+
+已纳入范围为 `[0, barrelCount)`，只可扩大到更多连续编号，不支持跳号纳入和缩容。范围参数限 3 至 100,000，实际可用容量还受元数据开销、空槽、暂存空间、世界边界和交互方式影响。
+
+## 4. 发布模型
+
+单个写入事务生成新数据和写时复制元数据。客户端先将可恢复发布记录存到本地，再将暂存书写入服务器并回读，更新非活动根描述并回读，最后切换独立提交记录并回读。挂载只相信提交记录指定的根，不自动采用版本号较大的其他根。
+
+应用层 `compareAndSet` 会核对观察到的内容，但 Minecraft 并没有带任意字节比较条件的服务器原子 CAS 接口。主流程依赖单写者及读回检查，仍存在外部修改竞态。
+
+发布成功后旧根不作为用户版本保留。旧书只有当前索引已无引用且本机所有权记录可验证时才能回收。不能因两个根描述仍在入口就声称支持回滚或保留了两个完整版本。
+
+客户端回读和单槽提交不能保证多个区块的原子落盘。服务端崩溃、回档和跨区块存盘顺序可能损坏逻辑一致性。该版本没有磁盘级事务保证。
+
+## 5. 实现及验证状态
+
+| 项目 | 当前状态 |
+| --- | --- |
+| 寻址、独立块、元数据树、文件操作、任务记录 | 已有源码和模拟存储自检 |
+| 创造库存、容器交换、玩家状态恢复 | 已实现并编译，未在目标服务器验证 |
+| 实际 1.20.1 服务端规则与代理限额 | 未完成精确构建和配置的联机核对 |
+| 密堆内部桶访问、传送及区块同步 | 未实测，可能受距离、保护和交互规则影响 |
+| 文件管理界面 | 未实现 |
+| Windows x86_64 以外的原生分发 | 当前成品未包含，需匹配构建 |
+
+64 KiB 书负载、32,764 字节页、1 MiB 块等是现行代码参数，不能当作实服容量结论。普通写书包的页限制不直接套用到创造库存路径。服务器规则放宽也不能说明客户端 NBT 计数、帧长度、压缩、代理和整桶同步都兼容。当前代码并未在客户端实现 `disableChunkBan` 的全部网络修改。
+
+## 6. 已知缺口
+
+以下为当前代码的边界或审阅发现，尚未全部由失败用例或实服试验验证。
+
+- 初始化中断后，命令层的预先挂载可能使底层可恢复任务无法通过命令访问。
+- 发布记录生成前中断不进入 `tasks`，没有准备阶段续传及专门清理入口。
+- 已有部分成功子文件的目录下载不能保证整目录重跑续传。
+- 镜像的精确字符串保留集合与普通名称小写查找规则不一致，大小写差异有误删风险。
+- 没有正式的任务完成状态接口，普通成功命令聊天反馈有限。
+- 玩家物品恢复完成后、返回传送失败时，位置恢复记录可能已删除。
+- 本地所有权记录丢失后无法全面回收旧书，没有跨机器接管未决任务入口。
+- `include` 本身需要可用元数据槽，满库不保证能立即扩容；角色不会自动重平衡。
+- 索引删除写入空值墓碑，不重平衡或压缩整棵树，持续更新可能造成元数据膨胀。
+- 单页缓存有界，但任务枚举、存活集合、块索引扫描等仍随规模增长，不能宣称整个进程常量内存。
+- 名称校验未覆盖目标操作系统全部限制，云端可接受的名称未必能在下载目标系统创建。
+
+后续验证应优先覆盖上述风险，然后测量单书、满桶和大归档的实际吞吐与瞬时内存。变更格式参数必须同步修改格式校验、实现和测试，当前没有兼容读取通道。
